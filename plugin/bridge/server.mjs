@@ -40,11 +40,6 @@ const args = parseArgs(process.argv.slice(2));
 const DATA = path.resolve(typeof args.data === 'string' ? args.data
   : (process.env.PLAYDATE_CLAUDE_HOME || path.join(os.homedir(), '.playdate-claude')));
 const CONFIG_PATH = path.join(DATA, 'config.json');
-// O config.lua do app só existe ao lado do código-fonte do app (não na cópia instalada como plugin).
-const SOURCE_DIR = path.join(HERE, '..', '..', 'playdate', 'Source');
-const LUA_CONFIG_PATH = typeof args['lua-config'] === 'string' ? path.resolve(args['lua-config'])
-  : (fs.existsSync(SOURCE_DIR) ? path.join(SOURCE_DIR, 'config.lua') : null);
-
 function loadConfig() {
   fs.mkdirSync(DATA, { recursive: true, mode: 0o700 });
   let cfg = {};
@@ -85,8 +80,6 @@ const READ_ONLY = args['read-only'] === true;      // só leitura: o Playdate n�
 const RUN_LIMIT_MS = 30 * 60 * 1000;
 const CUSTOM_REPLIES = Array.isArray(config.replies) && config.replies.length ? config.replies.map(String).slice(0, 8) : null;
 const repliesFor = (lang) => CUSTOM_REPLIES || DEFAULT_REPLIES[lang];
-// Idioma em que o app nasce (o menu do app troca depois): gravado no config.lua. Sem a chave "lang", inglês.
-const APP_LANG = config.lang === 'pt' || config.lang === 'en' ? config.lang : null;
 const index = new SessionIndex(PROJECTS_DIR, Number(args.sessions) || 40);
 
 // Voz: o Playdate grava, a ponte transcreve com o whisper.cpp deste computador.
@@ -97,26 +90,6 @@ const voice = new Voice({
 // Idioma da transcrição e dica de vocabulário: fixos se configurados; senão acompanham o idioma do app.
 const VOICE_LANG = typeof args.lang === 'string' ? args.lang : (config.voiceLang || null);
 const VOICE_PROMPT = typeof config.voicePrompt === 'string' ? config.voicePrompt : null;
-
-function writeLuaConfig() {
-  if (!LUA_CONFIG_PATH) return false;
-  const lua = [
-    '-- Gerado por plugin/bridge/server.mjs. Não edite: rode a ponte de novo e recompile.',
-    'CONFIG = {',
-    `    host = ${JSON.stringify(HOST || '127.0.0.1')},`,
-    `    port = ${PORT},`,
-    `    token = ${JSON.stringify(TOKEN)},`,
-    ...(APP_LANG ? [`    lang = ${JSON.stringify(APP_LANG)},`] : []),
-    '}',
-    '',
-  ].join('\n');
-  let previous = null;
-  try { previous = fs.readFileSync(LUA_CONFIG_PATH, 'utf8'); } catch { /* ainda não existe */ }
-  if (previous === lua) return false;
-  fs.mkdirSync(path.dirname(LUA_CONFIG_PATH), { recursive: true });
-  fs.writeFileSync(LUA_CONFIG_PATH, lua);
-  return previous !== null;
-}
 
 // ---------------------------------------------------------------- texto
 
@@ -517,6 +490,62 @@ async function handleVoice(query, body) {
   }
 }
 
+// ---------------------------------------------------------------- pareamento
+
+// O app não traz endereço nem token: na primeira vez ele pede o endereço deste computador e um código
+// de 6 dígitos, que só vale por alguns minutos depois de pedido aqui (POST /pair, só deste computador).
+// Com o código certo o app recebe o token e o guarda no aparelho.
+const PAIR_MINUTES = 5;
+const PAIR_TRIES = 5;
+let pairing = null;       // { code, until, tries }
+
+function openPairing() {
+  pairing = { code: String(crypto.randomInt(0, 1000000)).padStart(6, '0'), until: Date.now() + PAIR_MINUTES * 60000, tries: 0 };
+  log(`pareamento aberto por ${PAIR_MINUTES} minutos`);
+  return { ok: true, host: HOST, port: PORT, code: pairing.code, minutes: PAIR_MINUTES, usb: usbPair(pairing.code) };
+}
+
+// Com o Playdate ligado por USB (macOS), manda o endereço e o código ao app pela porta serial,
+// para ninguém precisar digitar. O app confere o código com a ponte por Wi-Fi do mesmo jeito.
+function usbPair(code) {
+  if (!HOST || process.platform !== 'darwin' || args.usb === 'off') return false;
+  let sent = false;
+  let names = [];
+  try { names = fs.readdirSync('/dev').filter((n) => n.startsWith('cu.usbmodemPD')); } catch { /* sem /dev */ }
+  for (const name of names) {
+    try {
+      const fd = fs.openSync(`/dev/${name}`, fs.constants.O_RDWR | fs.constants.O_NOCTTY | fs.constants.O_NONBLOCK);
+      fs.writeSync(fd, `msg pair ${HOST} ${PORT} ${code}\n`);
+      setTimeout(() => { try { fs.closeSync(fd); } catch { /* já fechou */ } }, 300);
+      sent = true;
+    } catch (err) {
+      log(`pareamento: não consegui usar a USB (${err.code || err.message})`);
+    }
+  }
+  if (sent) log('pareamento: endereço e código enviados ao Playdate pela USB');
+  return sent;
+}
+
+function handlePair(query, req) {
+  const opts = textOpts(query);
+  if (!pairing || Date.now() > pairing.until) {
+    pairing = null;
+    return refuse('Pareamento fechado: peça um código novo no computador', opts);
+  }
+  const given = Buffer.from(String(query.get('code') || ''));
+  const wanted = Buffer.from(pairing.code);
+  if (given.length !== wanted.length || !crypto.timingSafeEqual(given, wanted)) {
+    pairing.tries += 1;
+    if (pairing.tries < PAIR_TRIES) return refuse('Código errado', opts);
+    pairing = null;
+    log('pareamento fechado: códigos errados demais');
+    return refuse('Código errado demais: peça um código novo no computador', opts);
+  }
+  pairing = null;
+  log(`Playdate pareado (${req.socket.remoteAddress})`);
+  return { ok: true, token: TOKEN };
+}
+
 // ---------------------------------------------------------------- servidor
 
 function isLoopback(req) {
@@ -558,6 +587,15 @@ const server = http.createServer((req, res) => {
     });
     return;
   }
+
+  if (url.pathname === '/pair' && req.method === 'POST') {
+    if (!isLoopback(req)) return sendJson(res, 403, { error: 'somente local' });
+    req.resume();
+    return sendJson(res, 200, HOST ? openPairing() : { ok: false, error: 'sem rede' });
+  }
+
+  // O único pedido do Playdate sem token: é ele que entrega o token, em troca do código de pareamento.
+  if (url.pathname === '/pd/pair' && req.method === 'GET') return sendJson(res, 200, handlePair(url.searchParams, req));
 
   if (url.pathname.startsWith('/pd/') && req.method === 'GET') {
     if (!tokenOk(url.searchParams.get('t'))) return sendJson(res, 401, { error: 'token' });
@@ -606,13 +644,6 @@ setInterval(() => {
   if (wasOnline && !playdateOnline()) { wasOnline = false; log('Playdate desconectado'); }
 }, 2000).unref();
 
-const luaChanged = writeLuaConfig();
-if (args['write-config']) {
-  if (!LUA_CONFIG_PATH) { console.error('Não achei a pasta do código do app (playdate/Source).'); process.exit(1); }
-  console.log(`config.lua gravado (${HOST || 'sem IP de rede!'}:${PORT}).`);
-  process.exit(HOST ? 0 : 1);
-}
-
 // Para os scripts do plugin: em que porta a ponte está e qual é o processo dela.
 const PORT_FILE = path.join(DATA, 'port');
 const PID_FILE = path.join(DATA, 'pid');
@@ -638,10 +669,9 @@ server.listen(PORT, '0.0.0.0', () => {
   console.log(`[${new Date().toLocaleString()}] Ponte Claude <-> Playdate no ar.`);
   console.log(`  Hooks do Claude Code:  http://127.0.0.1:${PORT}/hook`);
   console.log(`  Playdate conecta em:   ${HOST ? `http://${HOST}:${PORT}` : '(nenhum IP de rede encontrado; use --host)'}`);
-  if (luaChanged) console.log('  O endereço ou o token mudou: recompile e reinstale o app do Playdate (./build.sh).');
   index.scan();   // começa a ler as conversas antigas em segundo plano
   console.log(`  Conversas antigas:     ${PROJECTS_DIR}${READ_ONLY ? ' (só leitura)' : ''}`);
   console.log(`  Dados (token, modelo): ${DATA}`);
   console.log(`  Voz:                   ${voice.problem() ? `desligada (${voice.problem()})` : `whisper.cpp, ${path.basename(voice.model)}, idioma ${VOICE_LANG || 'o do app'}`}`);
-  console.log('Aguardando o Playdate...');
+  console.log('Aguardando o Playdate... (para parear um aparelho: sh plugin/scripts/bridge.sh pair)');
 });

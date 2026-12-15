@@ -32,7 +32,9 @@ local normalFont, boldFont = fontMock(), fontMock()
 local noop = function() end
 
 import = noop
-CONFIG = { host = "192.168.0.10", port = 8765, token = "tok", lang = "pt" }   -- o app nasce em português, como a ponte gravaria
+-- O que o aparelho tem guardado: os ajustes e o pareamento com a ponte.
+local stored = { ascii = false, awake = true, lang = "pt", host = "192.168.0.10", port = 8765, token = "tok" }
+local target = nil        -- endereço da conexão aberta por último
 json = { decode = function(key) return assert(bodies[key], "corpo desconhecido") end }
 
 playdate = {
@@ -57,7 +59,7 @@ playdate = {
         left = function() return 180 end,
         width = function() return 220 end,
     },
-    datastore = { read = function() return { ascii = false, awake = true } end, write = function(t) saved = t end },
+    datastore = { read = function() return stored end, write = function(t) saved = t end },
     display = { setRefreshRate = noop },
     getSecondsSinceEpoch = function() return 1800000000 end,
     sound = {
@@ -121,7 +123,8 @@ playdate = {
         setEnabled = noop,
         http = {
             new = function(host, port, ssl)
-                assert(host == CONFIG.host and port == CONFIG.port and ssl == false)
+                assert(type(host) == "string" and math.type(port) == "integer" and ssl == false)
+                target = host .. ":" .. port
                 conn = { cb = {}, data = "", status = nil }
                 function conn:setKeepAlive() end
                 function conn:setConnectTimeout() end
@@ -159,7 +162,7 @@ end
 
 -- Ponte simulada: responde a cada pedido do app um quadro depois de ele ser feito.
 local bridge = { boot = "b1", queue = {}, pending = nil, down = false, answers = {}, polls = {}, sent = {}, asked = {},
-    indexing = false, canVoice = false, voice = {}, voiceDrop = 0,
+    indexing = false, canVoice = false, voice = {}, voiceDrop = 0, pairs = {},
     sessions = {
         { sid = "aaa-111", title = "Corrigir login", who = "loja", age = "ha 2h" },
         { sid = "bbb-222", title = "Um titulo bem comprido que certamente nao cabe em uma unica linha da tela do Playdate", who = "site", age = "ha 3d" },
@@ -223,6 +226,9 @@ local function serve()
         else
             reply(200, { ok = true, id = id, got = #posts[answered], text = "rode os testes de novo" })
         end
+    elseif path:find("/pd/pair", 1, true) then
+        bridge.pairs[#bridge.pairs + 1] = { path = path, target = target }
+        reply(200, bridge.pairReply or { ok = true, token = "novo" })
     elseif path:find("/pd/send", 1, true) then
         bridge.sent[#bridge.sent + 1] = path
         reply(200, bridge.sendReply or { ok = true })
@@ -760,6 +766,99 @@ test("idiomas: o menu troca para inglês, grava a escolha e avisa a ponte", func
     expect(saved.lang == "pt" and menuItems["idioma"], "volta ao português")
     run(1500)
     expect(has("B conversas"), "tela em português de novo")
+end)
+
+local function lastPair() return bridge.pairs[#bridge.pairs] end
+
+test("pareamento: sem a ponte, A abre a tela já com o endereço atual; código errado vira aviso", function()
+    bridge.down = true
+    run(4000)
+    expect(has("A parear"), "sem ligação, o rodapé deveria oferecer o pareamento")
+    press("a")
+    expect(has("Parear") and has("/playdate-remote:ponte pair") and has("192") and has("10") and has("8765"), "tela de pareamento com o endereço atual")
+    expect(has("< > campo    A parear    B voltar"), "rodapé do pareamento")
+    bridge.down = false
+    local polls = #bridge.polls
+    -- o cursor começa no primeiro dígito do código: monta 400007
+    for _ = 1, 4 do press("up") end
+    for _ = 1, 5 do press("right") end
+    for _ = 1, 3 do press("down") end          -- 0, 9, 8, 7
+    -- e muda o fim do endereço com a manivela: 10 vira 12
+    for _ = 1, 7 do press("left") end
+    crank = 12
+    frame(50)
+    expect(has("12"), "a manivela deveria mudar o campo do endereço")
+    bridge.pairReply = { ok = false, error = "Codigo errado" }
+    press("a")
+    expect(has("Pareando..."), "deveria avisar que está pareando")
+    run(300)
+    expect(lastPair() and lastPair().path:match("^/pd/pair%?code=400007&ascii=%d&lang=pt$"), "pedido: " .. tostring(lastPair() and lastPair().path))
+    expect(lastPair().target == "192.168.0.12:8765", "destino: " .. tostring(lastPair().target))
+    expect(has("Codigo errado") and has("Parear"), "o motivo aparece e a tela continua")
+    run(3000)
+    expect(#bridge.polls == polls, "na tela de pareamento o app não consulta a ponte")
+end)
+
+test("pareamento: código certo grava endereço e token e passa a usar a ponte nova", function()
+    bridge.pairReply = nil
+    saved = nil
+    bridge.boot = "b9"
+    bridge.queue = { { id = 1, kind = "claude", who = "novo", text = "Ola da ponte nova" } }
+    run(2000)                                   -- o aviso anterior sai da tela
+    press("a")
+    run(300)
+    expect(saved and saved.host == "192.168.0.12" and saved.port == 8765 and saved.token == "novo", "deveria gravar o pareamento")
+    expect(has("Pareado"), "deveria confirmar")
+    run(1500)
+    expect(lastPoll():find("t=novo", 1, true) and target == "192.168.0.12:8765", "consultas com o token novo: " .. lastPoll() .. " em " .. tostring(target))
+    expect(has("Claude - novo") and has("Ola da ponte nova"), "mensagens da ponte nova")
+end)
+
+test("pareamento: B desiste e volta à ponte de antes", function()
+    bridge.down = true
+    run(4000)
+    press("a")
+    expect(has("Parear"), "tela de pareamento")
+    bridge.down = false
+    local pairs = #bridge.pairs
+    press("b")
+    run(1500)
+    expect(not has("Parear") and has("Claude - novo"), "deveria voltar às mensagens")
+    expect(#bridge.pairs == pairs and lastPoll():find("t=novo", 1, true), "sem novo pareamento, e consultando de novo")
+end)
+
+test("pareamento pela USB: a ponte manda endereço e código e o app pareia sozinho", function()
+    local pairs = #bridge.pairs
+    playdate.serialMessageReceived("oi")
+    playdate.serialMessageReceived("pair 999.1.1.1 80 123456")
+    playdate.serialMessageReceived("pair 10.0.0.7 9000 12345")
+    run(300)
+    expect(#bridge.pairs == pairs, "mensagens estranhas são ignoradas")
+    playdate.serialMessageReceived("pair 10.0.0.7 9000 123456\r\n")
+    run(300)
+    expect(lastPair().path:match("^/pd/pair%?code=123456&ascii=%d&lang=pt$") and lastPair().target == "10.0.0.7:9000", "pedido: " .. lastPair().path .. " em " .. lastPair().target)
+    expect(saved.host == "10.0.0.7" and saved.port == 9000, "pareamento gravado")
+    run(1500)
+    expect(target == "10.0.0.7:9000", "passa a falar com o endereço novo")
+end)
+
+test("aparelho sem pareamento: o app abre na tela de pareamento, em inglês, e não chama a ponte", function()
+    stored = { ascii = false, awake = true }
+    saved = nil
+    local before = #requests
+    dofile("playdate/Source/main.lua")
+    frame(50)
+    expect(has("Pair") and has("On your computer, run in Claude Code:") and has("/playdate-remote:ponte pair"), "tela de pareamento")
+    expect(has("192") and has("168") and has("8765") and has("< > field      A pair"), "campos e rodapé")
+    press("b")
+    run(3000)
+    expect(has("Pair") and #requests == before, "B não sai dela e nada é pedido à ponte")
+    playdate.serialMessageReceived("pair 192.168.1.20 8765 654321")
+    run(300)
+    expect(lastPair().path == "/pd/pair?code=654321&ascii=0&lang=en" and lastPair().target == "192.168.1.20:8765", "pedido: " .. lastPair().path)
+    expect(saved and saved.host == "192.168.1.20" and saved.token == "novo", "pareamento gravado")
+    run(1500)
+    expect(lastPoll():find("t=novo", 1, true) and lastPoll():find("&lang=en", 1, true), "consulta depois de parear: " .. lastPoll())
 end)
 
 print(failures == 0 and "\nTudo certo." or ("\n" .. failures .. " teste(s) falharam"))

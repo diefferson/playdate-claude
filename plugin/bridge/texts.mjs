@@ -20,6 +20,10 @@ const EN = {
   'seleção inválida': 'invalid selection',
   'Decidido no Playdate': 'Decided on the Playdate',
   'Negado pelo usuário no Playdate.': 'Denied by the user on the Playdate.',
+  // pareamento
+  'Pareamento fechado: peça um código novo no computador': 'Pairing is closed: ask for a new code on your computer',
+  'Código errado': 'Wrong code',
+  'Código errado demais: peça um código novo no computador': 'Too many wrong codes: ask for a new code on your computer',
   // voz
   'Gravação sem identificação': 'Recording has no id',
   'Voz indisponível: {0}': 'Voice unavailable: {0}',

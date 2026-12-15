@@ -4,6 +4,7 @@
 #   bridge.sh auto     the same, printing nothing (what the plugin runs when a session begins)
 #   bridge.sh stop     stops the bridge
 #   bridge.sh status   says whether the bridge is up and whether the Playdate is connected
+#   bridge.sh pair     opens pairing for 5 minutes and prints the address and code to enter on the Playdate
 #   bridge.sh log      shows the end of the bridge's log
 # To stop the plugin from starting the bridge by itself, create a "no-autostart" file in the data folder.
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -68,11 +69,31 @@ case "${1:-start}" in
         if [ -z "$JSON" ]; then echo "Ponte fora do ar."; exit 1; fi
         case "$JSON" in *'"playdate":true'*) echo "Ponte no ar na porta $PORT; Playdate conectado." ;; *) echo "Ponte no ar na porta $PORT; Playdate desconectado." ;; esac
         ;;
+    pair)
+        if ! start; then echo "Node não encontrado: instale o Node 18 ou mais novo." >&2; exit 1; fi
+        wait_up
+        JSON=$("$CURL" -s -m 5 -X POST "http://127.0.0.1:$PORT/pair" 2>/dev/null)
+        field() { printf '%s' "$JSON" | sed -n "s/.*\"$1\":\"\{0,1\}\([^\",}]*\).*/\1/p"; }
+        CODE=$(field code)
+        if [ -z "$CODE" ]; then
+            case "$JSON" in
+                '') echo "A ponte não respondeu; veja $LOG." >&2 ;;
+                *'sem rede'*) echo "Este computador não está numa rede: conecte ao Wi-Fi e tente de novo." >&2 ;;
+                *) echo "Esta ponte é de uma versão sem pareamento: encerre-a (bridge.sh stop) e tente de novo." >&2 ;;
+            esac
+            exit 1
+        fi
+        echo "Pareamento aberto por $(field minutes) minutos. No Playdate, na tela \"Parear\" do app:"
+        echo "  endereço: $(field host)"
+        echo "  porta:    $(field port)"
+        echo "  código:   $CODE"
+        case "$JSON" in *'"usb":true'*) echo "O Playdate está na USB: enviei o endereço e o código, e o app pareia sozinho se estiver aberto." ;; esac
+        ;;
     log)
         tail -n 40 "$LOG" 2>/dev/null || echo "Ainda não há registro."
         ;;
     *)
-        echo "uso: bridge.sh start|stop|status|log" >&2
+        echo "uso: bridge.sh start|stop|status|pair|log" >&2
         exit 2
         ;;
 esac

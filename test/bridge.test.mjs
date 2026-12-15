@@ -74,11 +74,10 @@ esac
 const recording = (seconds = 1) => encodeWav(Float32Array.from({ length: Math.round(44100 * seconds) }, (_, i) => 0.05 * Math.sin(i / 20)), 44100);
 
 // --host fixo para o teste não depender da rede; --wait curto para testar o tempo esgotado.
-// --data e --lua-config numa pasta temporária: o teste não toca no token nem no config.lua de verdade.
+// --data numa pasta temporária: o teste não toca no token de verdade. --usb off: não fala com um Playdate ligado na USB.
 const DATA = path.join(TMP, 'dados');
-const LUA = path.join(TMP, 'config.lua');
 const SERVER = path.join('plugin', 'bridge', 'server.mjs');
-const server = spawn(process.execPath, [SERVER, '--data', DATA, '--lua-config', LUA, '--port', String(PORT), '--wait', '2', '--host', '127.0.0.1',
+const server = spawn(process.execPath, [SERVER, '--data', DATA, '--usb', 'off', '--port', String(PORT), '--wait', '2', '--host', '127.0.0.1',
   '--projects', PROJECTS, '--claude', FAKE_CLAUDE, '--whisper', FAKE_WHISPER, '--model', FAKE_MODEL],
   { cwd: ROOT, stdio: ['ignore', 'pipe', 'inherit'] });
 let logs = '';
@@ -505,15 +504,59 @@ try {
     assert.equal(fs.readFileSync(path.join(DATA, 'pid'), 'utf8').trim(), String(server.pid));
   });
 
-  await test('config.lua gerado para o app', async () => {
-    const lua = fs.readFileSync(LUA, 'utf8');
-    assert.match(lua, new RegExp(`port = ${PORT},`));
-    assert.ok(lua.includes(`token = "${token}"`));
+  // Pareamento: o app chega sem token e o troca por um código pedido neste computador.
+  const pairWith = async (code, extra = {}) => (await fetch(`${BASE}/pd/pair?${new URLSearchParams({ code, ...extra })}`)).json();
+  const openPairing = async () => (await fetch(`${BASE}/pair`, { method: 'POST' })).json();
+
+  await test('pareamento: o código pedido no computador vale uma vez e entrega o token', async () => {
+    const closed = await pairWith('000000');
+    assert.equal(closed.ok, false);
+    assert.match(closed.error, /Pareamento fechado/);
+    assert.match((await pairWith('000000', { lang: 'en', ascii: 1 })).error, /Pairing is closed/);
+
+    const opened = await openPairing();
+    assert.equal(opened.ok, true);
+    assert.equal(opened.host, '127.0.0.1');
+    assert.equal(opened.port, PORT);
+    assert.equal(opened.minutes, 5);
+    assert.equal(opened.usb, false);
+    assert.match(opened.code, /^\d{6}$/);
+    const wrong = opened.code === '123456' ? '654321' : '123456';
+    assert.deepEqual(await pairWith(wrong), { ok: false, error: 'Código errado' });
+    assert.deepEqual(await pairWith(wrong, { lang: 'en' }), { ok: false, error: 'Wrong code' });
+    assert.deepEqual(await pairWith(opened.code), { ok: true, token });
+    assert.equal((await pairWith(opened.code)).ok, false, 'o código não vale duas vezes');
+    assert.match(logs, /Playdate pareado/);
+    assert.ok(!logs.includes(opened.code), 'o código não vai para o registro');
+  });
+
+  await test('pareamento: códigos errados demais fecham a janela; um pedido novo troca o código', async () => {
+    const first = await openPairing();
+    const wrong = first.code === '123456' ? '654321' : '123456';
+    for (let i = 0; i < 4; i++) assert.equal((await pairWith(wrong)).error, 'Código errado');
+    assert.match((await pairWith(wrong)).error, /Código errado demais/);
+    assert.match((await pairWith(first.code)).error, /Pareamento fechado/);
+
+    const second = await openPairing();
+    const third = await openPairing();
+    if (second.code !== third.code) assert.equal((await pairWith(second.code)).ok, false, 'só o último código vale');
+    assert.equal((await pairWith(third.code)).token, token);
+  });
+
+  await test('plugin: bridge.sh pair mostra endereço, porta e código que funcionam', async () => {
+    const out = script('bridge.sh', ['pair']);
+    assert.equal(out.status, 0);
+    assert.match(out.stdout, /endereço: 127\.0\.0\.1\n/);
+    assert.match(out.stdout, new RegExp(`porta:    ${PORT}\\n`));
+    assert.match(out.stdout, /Pareamento aberto por 5 minutos/);
+    const code = out.stdout.match(/código:   (\d{6})\n/)[1];
+    assert.equal((await pairWith(code)).token, token);
+    assert.ok(!out.stdout.includes(token));
   });
 
   await test('--read-only: lista e lê, mas não envia', async () => {
     const port = PORT + 1;
-    const ro = spawn(process.execPath, [SERVER, '--data', DATA, '--lua-config', LUA, '--port', String(port), '--host', '127.0.0.1',
+    const ro = spawn(process.execPath, [SERVER, '--data', DATA, '--usb', 'off', '--port', String(port), '--host', '127.0.0.1',
       '--projects', PROJECTS, '--claude', FAKE_CLAUDE, '--read-only'], { cwd: ROOT, stdio: ['ignore', 'pipe', 'inherit'] });
     try {
       let out = '';

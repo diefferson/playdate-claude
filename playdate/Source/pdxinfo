@@ -2,5 +2,5 @@ name=Claude Remote
 author=Diefferson Santos
 description=Follow and answer Claude Code from your Playdate.
 bundleID=dev.local.clauderemote
-version=0.2
-buildNumber=2
+version=0.3
+buildNumber=3

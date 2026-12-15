@@ -18,12 +18,10 @@ if [ -z "$PDC" ]; then
     exit 1
 fi
 
-# Grava o IP deste computador e o token em playdate/Source/config.lua.
-node plugin/bridge/server.mjs --write-config "$@"
-
 mkdir -p build
 "$PDC" playdate/Source build/ClaudeRemote.pdx
 (cd build && rm -f ClaudeRemote.pdx.zip && zip -qr ClaudeRemote.pdx.zip ClaudeRemote.pdx)
 
 echo "Pronto: build/ClaudeRemote.pdx"
 echo "Para instalar, envie build/ClaudeRemote.pdx.zip em https://play.date/account/sideload/"
+echo "O app não leva nada deste computador: na primeira vez ele pede o pareamento (sh plugin/scripts/bridge.sh pair)."

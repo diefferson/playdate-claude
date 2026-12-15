@@ -50,7 +50,7 @@ The plugin does two things:
 - when a session starts, it starts the bridge in the background if it is not already running (the bridge keeps running after the session closes);
 - it forwards your messages, the end of each turn, notifications and permission requests to the bridge. With the bridge off this fails silently and Claude carries on as usual.
 
-Inside Claude Code, `/playdate-remote:ponte` shows the bridge's state; with `start`, `stop` or `log` it starts it, stops it or shows its log. Outside Claude Code, `sh plugin/scripts/bridge.sh status` does the same. To stop the plugin from starting the bridge by itself, create the file `~/.playdate-claude/no-autostart`. If macOS asks whether Node may accept incoming connections, allow it.
+Inside Claude Code, `/playdate-remote:ponte` shows the bridge's state; with `start`, `stop` or `log` it starts it, stops it or shows its log, and with `pair` it opens pairing (see [Pair the Playdate](#5-pair-the-playdate-with-your-computer)). Outside Claude Code, `sh plugin/scripts/bridge.sh status` does the same. To stop the plugin from starting the bridge by itself, create the file `~/.playdate-claude/no-autostart`. If macOS asks whether Node may accept incoming connections, allow it.
 
 If you had already turned the hooks on by the manual route, turn them off, or every event arrives twice:
 
@@ -90,11 +90,25 @@ With the [Playdate SDK](https://play.date/dev/) installed, the device connected 
 ./build.sh && ./install-usb.sh
 ```
 
-The app is copied to the device and opened. The first time, accept the network access request on the Playdate.
+The app is copied to the device and opened.
 
 Without a cable: upload `build/ClaudeRemote.pdx.zip` at <https://play.date/account/sideload/> and download the app on the device (Settings > Games).
 
-Your computer's IP address and the token are written into the app at build time (`./build.sh` reads `~/.playdate-claude/config.json`): if the IP changes, run `./build.sh` and reinstall. This is why the app cannot be distributed prebuilt yet; a pairing step that writes those values to the device is still missing.
+The app carries nothing from your computer, so the same build works for anyone: `build/ClaudeRemote.pdx.zip` can be shared as it is.
+
+## 5. Pair the Playdate with your computer
+
+The first time, the app opens on its **Pair** screen. On the computer, with the Playdate and the computer on the same Wi-Fi network, run in Claude Code:
+
+```
+/playdate-remote:ponte pair
+```
+
+or, in a terminal, `sh plugin/scripts/bridge.sh pair`. It prints the computer's address, the port and a 6-digit code that is valid for 5 minutes. Enter them on the Playdate (left/right choose a field, up/down or the crank change it) and press A; the first time, the Playdate asks whether the app may use the network: accept it. The app saves the pairing on the device and connects.
+
+With the Playdate connected over USB and the app open (macOS only), there is nothing to type: the bridge sends the address and code over the cable and the app pairs by itself.
+
+If the computer's address changes, or you move to another computer, the app shows that it cannot find the bridge: press A there to pair again. The address fields start from the previous one.
 
 ## Controls
 
@@ -105,6 +119,7 @@ Your computer's IP address and the token are written into the app at build time 
 | Open conversation | Crank or up/down scroll; left/right switch messages; A replies; B goes back |
 | Reply | Up/down choose a quick reply, "Speak..." (voice) or "Type..." (the Playdate keyboard); A sends; B goes back |
 | Speak | While recording: A stops and transcribes, B cancels. While reviewing the text: A sends, B discards |
+| Pair | Left/right choose a field; up/down or the crank change it; A pairs; B goes back (when already paired) |
 | Permission | A allows, B denies |
 | Question | Up/down choose, A confirms (or toggles, in multiple choice), B leaves it to be answered on the computer |
 
@@ -112,7 +127,7 @@ In the system menu: "no accents" (on by default, because the Playdate's system f
 
 ## Languages
 
-The app has English and Portuguese, switched with the "language" item in the system menu; the choice is saved on the device. The Playdate only reports English or Japanese as its system language, so the app cannot follow it: it starts in English, or in the language set by the `"lang"` key (`"pt"` or `"en"`) of `~/.playdate-claude/config.json`, which is written into the app at build time.
+The app has English and Portuguese, switched with the "language" item in the system menu; the choice is saved on the device. The Playdate only reports English or Japanese as its system language, so the app cannot follow it: it starts in English.
 
 The language applies to the screens, the bridge's messages, the quick replies and voice transcription. The app states its language in every request and the bridge answers in it; the bridge's log on the computer is always in Portuguese.
 
@@ -157,7 +172,9 @@ The first transcription after the computer starts takes longer (about 8 seconds 
 
 With past conversations enabled, anyone who has the token can also read your conversation history and send instructions to Claude in your project folders. For read-only access, start the bridge with `--read-only`.
 
-Anyone who has the token can approve Claude's permission requests. It travels over unencrypted HTTP on the local network, so use this only on networks you trust. The token is also stored in `~/.playdate-claude/config.json`, readable by any program running under your account. To change it, delete that file, restart the bridge and rebuild the app.
+Anyone who has the token can approve Claude's permission requests. It travels over unencrypted HTTP on the local network, so use this only on networks you trust. The token is also stored in `~/.playdate-claude/config.json`, readable by any program running under your account. To change it, delete that file, restart the bridge and pair the Playdate again.
+
+Pairing hands the token to whoever presents the code: 6 digits, asked for on the computer itself, valid for 5 minutes and for one use, and closed after 5 wrong attempts. The code and the token also travel unencrypted on the local network.
 
 The bridge started by the plugin listens on the local network for as long as the computer is on, even with no Claude session open. To stop it: `sh plugin/scripts/bridge.sh stop`.
 

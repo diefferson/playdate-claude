@@ -3,7 +3,6 @@
 
 import "CoreLibs/graphics"
 import "CoreLibs/keyboard"
-import "config"
 import "strings"
 
 local gfx = playdate.graphics
@@ -48,17 +47,30 @@ local settings = playdate.datastore.read() or {}
 if settings.awake == nil then settings.awake = true end
 -- A fonte do sistema do Playdate não tem letras acentuadas, então o padrão é pedir texto sem acentos.
 if settings.ascii == nil then settings.ascii = true end
--- Idioma dos textos: o escolhido no menu; senão o gravado na compilação (config.lua); senão inglês.
+local function saveSettings()
+    playdate.datastore.write(settings)
+end
+
+-- Idioma dos textos: o escolhido no menu; senão inglês.
 -- (O Playdate só informa inglês ou japonês como idioma do sistema, então não dá para segui-lo.)
 local LANG_NAMES = { en = "English", pt = "Portugues" }
-local lang = settings.lang
-if lang ~= "en" and lang ~= "pt" then lang = (CONFIG.lang == "pt") and "pt" or "en" end
+local lang = (settings.lang == "pt") and "pt" or "en"
+
+-- A ponte com que este aparelho foi pareado: endereço, porta e token, guardados no aparelho.
+-- Sem isso o app abre na tela de pareamento.
+local DEFAULT_PORT = 8765
+local link = nil
+if type(settings.host) == "string" and type(settings.token) == "string" then
+    link = { host = settings.host, port = math.floor(tonumber(settings.port) or DEFAULT_PORT), token = settings.token }
+end
 
 -- ------------------------------------------------------------ estado
 
 -- Tela atual: "live" (mensagens ao vivo), "sessions" (lista de conversas),
--- "session" (mensagens de uma conversa), "reply" (menu de resposta) ou "voice" (resposta falada).
-local screen = "live"
+-- "session" (mensagens de uma conversa), "reply" (menu de resposta), "voice" (resposta falada)
+-- ou "pair" (pareamento com a ponte).
+local screen = link and "live" or "pair"
+local pair = nil         -- pareamento em andamento: { fields, cursor, sending, host, port }
 
 local events = {}        -- ao vivo: { id, kind, who, text }
 local cur = 0            -- índice do evento em exibição
@@ -369,9 +381,45 @@ local function showPending()
     dirty = true
 end
 
+-- Pareamento: os campos são os quatro números do endereço, a porta e os seis dígitos do código.
+local PAIR_OCTETS, PAIR_PORT, PAIR_FIELDS = 4, 5, 11
+
+local function parseHost(host)
+    local a, b, c, d = tostring(host):match("^(%d+)%.(%d+)%.(%d+)%.(%d+)$")
+    if not a then return nil end
+    local out = { tonumber(a), tonumber(b), tonumber(c), tonumber(d) }
+    for _, n in ipairs(out) do
+        if n > 255 then return nil end
+    end
+    return out
+end
+
+local function showPair()
+    view = { mode = "pair", title = L("Parear"), lines = {}, scroll = 0 }
+    dirty = true
+end
+
+-- Abre a tela de pareamento. Se já havia uma ponte, começa do endereço dela (o caso comum é o IP ter mudado).
+local function openPair()
+    local fields = { 192, 168, 0, 1, DEFAULT_PORT, 0, 0, 0, 0, 0, 0 }
+    local known = link and parseHost(link.host)
+    if known then
+        for i = 1, PAIR_OCTETS do fields[i] = known[i] end
+        fields[PAIR_PORT] = link.port
+    end
+    pair = { fields = fields, cursor = known and (PAIR_PORT + 1) or 3, sending = false }
+    pending = nil
+    pendingKey = nil
+    crankAcc = 0
+    screen = "pair"
+    showPair()
+end
+
 -- Remonta a tela certa para o estado atual.
 local function refreshView()
-    if pending then
+    if screen == "pair" and pair then
+        showPair()
+    elseif pending then
         showPending()
     elseif screen == "sessions" then
         showSessions()
@@ -433,13 +481,69 @@ local function textFlags()
     return "ascii=" .. (settings.ascii and 1 or 0) .. "&lang=" .. lang
 end
 
-local function fail(reason)
+-- Troca o código de pareamento pelo token, no endereço digitado.
+local function submitPair()
+    local f = pair.fields
+    pair.host = string.format("%d.%d.%d.%d", f[1], f[2], f[3], f[4])
+    pair.port = math.floor(f[PAIR_PORT])
+    local code = ""
+    for i = PAIR_PORT + 1, PAIR_FIELDS do code = code .. math.floor(f[i]) end
+    pair.sending = true
+    -- o que estava em andamento era com a ponte de antes: larga tudo e abre uma conexão nova
+    outbox = {}
+    busy = false
+    requestKind = nil
+    buffer = {}
+    dropConn = true
+    retryAt = 0
+    print("[claude-remote] pareando com " .. pair.host .. ":" .. pair.port)
+    request("pair", "/pd/pair?code=" .. code .. "&" .. textFlags(), nil, 8000)
+    dirty = true
+end
+
+local function onPaired(data)
+    if not pair then return end
+    pair.sending = false
+    dirty = true
+    if not data.ok or type(data.token) ~= "string" then
+        showToast(data.error or L("Código recusado"), 4000)
+        return
+    end
+    link = { host = pair.host, port = pair.port, token = data.token }
+    settings.host, settings.port, settings.token = link.host, link.port, link.token
+    saveSettings()
+    print("[claude-remote] pareado com " .. link.host .. ":" .. link.port)
+    pair = nil
+    -- recomeça do zero com a ponte nova
+    boot = ""
+    lastId = 0
+    events = {}
+    cur = 0
+    sessions = {}
+    sessionsLoaded = false
+    linkOk = false
+    linkMessage = nil
+    lastPollAt = -100000
+    retryAt = 0
+    screen = "live"
+    showLive()
+    showToast(L("Pareado"))
+    beep(880, 0.12)
+end
+
+local function fail(reason, readable)
     print("[claude-remote] falha: " .. tostring(reason))
     local kind = requestKind
     busy = false
     requestKind = nil
     buffer = {}
     dropConn = true          -- fecha no próximo update(), fora do callback
+    if kind == "pair" then
+        -- o pareamento não mexe na ligação que já existia: só avisa e deixa tentar de novo
+        if pair then pair.sending = false end
+        showToast(readable and reason or L("Não achei a ponte nesse endereço"), 4000)
+        return
+    end
     linkOk = false
     linkMessage = reason
     retryAt = now() + RETRY_MS
@@ -643,7 +747,7 @@ local function encodeVoiceStep()
     print("[claude-remote] voz: " .. #v.body .. " bytes preparados em " .. v.encodeMs .. " ms")
     v.id = string.format("%d-%d", playdate.getSecondsSinceEpoch(), math.random(100000, 999999))
     v.path = string.format("/pd/voice?t=%s&id=%s&off=0&last=1&fmt=ulaw&rate=%d&%s",
-        CONFIG.token, v.id, v.rate // VOICE_DECIMATE, textFlags())
+        link.token, v.id, v.rate // VOICE_DECIMATE, textFlags())
     v.state = "uploading"
     v.uploadAt = now()
     request("voice", v.path, v.body, 120000)
@@ -729,7 +833,11 @@ local function onComplete()
     buffer = {}
 
     if status == 401 then
-        fail(L("Token recusado: recompile o app"))
+        fail(L("Token recusado: pareie de novo"))
+        return
+    end
+    if kind == "pair" and status == 404 then      -- uma ponte de antes do pareamento
+        fail(L("Atualize o plugin no computador"), true)
         return
     end
     if status ~= 200 then
@@ -755,20 +863,25 @@ local function onComplete()
     local ok, data = pcall(json.decode, body)
     if not ok or type(data) ~= "table" then
         print("[claude-remote] corpo com " .. #body .. " bytes: " .. body:sub(1, 80))
-        fail(L("Resposta inesperada da ponte"))
+        fail(L("Resposta inesperada da ponte"), true)
         return
     end
 
     busy = false
     requestKind = nil
     emptyRetried = false
+    if kind == "pair" then
+        dropConn = true      -- a conexão do pareamento não serve para o resto
+        onPaired(data)
+        return
+    end
     if not linkOk then
-        print("[claude-remote] conectado a " .. CONFIG.host .. ":" .. math.floor(CONFIG.port))
+        print("[claude-remote] conectado a " .. link.host .. ":" .. link.port)
         linkOk = true
         dirty = true
     end
     if kind == "poll" then
-        onPoll(data)
+        if screen ~= "pair" then onPoll(data) end
     elseif kind == "answer" then
         if not data.ok then
             sentKey = nil
@@ -794,14 +907,15 @@ end
 
 local function send(path, kind, body, timeout)
     if not conn then
-        conn = net.http.new(CONFIG.host, CONFIG.port, false, L("Falar com a ponte do Claude no seu computador"))
+        local to = (kind == "pair") and pair or link
+        conn = net.http.new(to.host, to.port, false, L("Falar com a ponte do Claude no seu computador"))
         if not conn then
             requestKind = kind
-            fail(L("Acesso à rede negado"))
+            fail(L("Acesso à rede negado"), true)
             return
         end
         conn:setKeepAlive(true)
-        conn:setConnectTimeout(10)
+        conn:setConnectTimeout((kind == "pair") and 6 or 10)
         conn:setRequestCallback(drain)
         conn:setRequestCompleteCallback(onComplete)
         conn:setConnectionClosedCallback(onClosed)
@@ -841,15 +955,20 @@ local function pump()
         linkMessage = L("Wi-Fi não configurado")
         retryAt = t + RETRY_MS
         dirty = true
+        if pair and pair.sending then
+            outbox = {}
+            pair.sending = false
+            showToast(linkMessage, 4000)
+        end
         return
     end
     if #outbox > 0 then
         local item = table.remove(outbox, 1)
         send(item.path, item.kind, item.body, item.timeout)
-    elseif t - lastPollAt >= POLL_MS then
+    elseif link and screen ~= "pair" and t - lastPollAt >= POLL_MS then
         lastPollAt = t
         send(string.format("/pd/poll?t=%s&boot=%s&since=%d&%s",
-            CONFIG.token, boot, math.floor(lastId), textFlags()), "poll")
+            link.token, boot, math.floor(lastId), textFlags()), "poll")
     end
 end
 
@@ -857,24 +976,24 @@ local function answer(decision, selection)
     local p = pending
     if not p then return end
     request("answer", string.format("/pd/answer?t=%s&id=%d&step=%d&d=%s&sel=%s&lang=%s",
-        CONFIG.token, math.floor(p.id), math.floor(p.step), decision, selection or "", lang))
+        link.token, math.floor(p.id), math.floor(p.step), decision, selection or "", lang))
     sentKey = pendingKey
     clearPending()
 end
 
 local function requestSessions()
-    request("sessions", string.format("/pd/sessions?t=%s&%s", CONFIG.token, textFlags()))
+    request("sessions", string.format("/pd/sessions?t=%s&%s", link.token, textFlags()))
 end
 
 local function requestMessage(i)
     loading = true
     dirty = true
-    request("msg", string.format("/pd/msg?t=%s&s=%s&i=%d&%s", CONFIG.token, current.sid, math.floor(i), textFlags()))
+    request("msg", string.format("/pd/msg?t=%s&s=%s&i=%d&%s", link.token, current.sid, math.floor(i), textFlags()))
 end
 
 local function sendReply(param)
     loading = true
-    request("send", string.format("/pd/send?t=%s&s=%s&%s&%s", CONFIG.token, current.sid, param, textFlags()))
+    request("send", string.format("/pd/send?t=%s&s=%s&%s&%s", link.token, current.sid, param, textFlags()))
     showToast(L("Enviando..."))
 end
 
@@ -962,8 +1081,57 @@ local function moveCursor(change)
     return true
 end
 
+-- Sem ligação com a ponte (e já tendo falhado ao menos uma vez), A na tela ao vivo abre o pareamento.
+local function canRepair()
+    return screen == "live" and not pending and not linkOk and linkMessage ~= nil
+end
+
+local function handlePairInput(change)
+    if pair.sending then return end
+    if playdate.buttonJustPressed(playdate.kButtonLeft) and pair.cursor > 1 then
+        pair.cursor = pair.cursor - 1
+        crankAcc = 0
+        dirty = true
+    elseif playdate.buttonJustPressed(playdate.kButtonRight) and pair.cursor < PAIR_FIELDS then
+        pair.cursor = pair.cursor + 1
+        crankAcc = 0
+        dirty = true
+    end
+    -- cima/baixo e a manivela mudam o valor do campo; a manivela anda mais depressa nos números grandes
+    local step = 0
+    if stepPressed(playdate.kButtonUp) then step = 1 end
+    if stepPressed(playdate.kButtonDown) then step = -1 end
+    local per = (pair.cursor > PAIR_PORT) and CRANK_STEP or 6
+    crankAcc = crankAcc + change
+    while crankAcc >= per do
+        crankAcc = crankAcc - per
+        step = step + 1
+    end
+    while crankAcc <= -per do
+        crankAcc = crankAcc + per
+        step = step - 1
+    end
+    if step ~= 0 then
+        local lo, hi = 0, 9
+        if pair.cursor <= PAIR_OCTETS then hi = 255 elseif pair.cursor == PAIR_PORT then lo, hi = 1, 65535 end
+        pair.fields[pair.cursor] = lo + (pair.fields[pair.cursor] - lo + step) % (hi - lo + 1)
+        dirty = true
+    end
+    if playdate.buttonJustPressed(playdate.kButtonA) then
+        submitPair()
+    elseif playdate.buttonJustPressed(playdate.kButtonB) and link then
+        -- desiste: volta à ponte que já estava pareada
+        pair = nil
+        screen = "live"
+        lastPollAt = -100000
+        refreshView()
+    end
+end
+
 local function handleLiveInput()
-    if playdate.buttonJustPressed(playdate.kButtonLeft) and cur > 1 then
+    if playdate.buttonJustPressed(playdate.kButtonA) and canRepair() then
+        openPair()
+    elseif playdate.buttonJustPressed(playdate.kButtonLeft) and cur > 1 then
         cur = cur - 1
         showLive()
     elseif playdate.buttonJustPressed(playdate.kButtonRight) and cur < #events then
@@ -1095,12 +1263,18 @@ local function handleInput()
 
     local change = playdate.getCrankChange()
     if not view then
-        if screen == "live" and playdate.buttonJustPressed(playdate.kButtonB) then openSessions() end
+        if playdate.buttonJustPressed(playdate.kButtonA) and canRepair() then
+            openPair()
+        elseif screen == "live" and playdate.buttonJustPressed(playdate.kButtonB) then
+            openSessions()
+        end
         return
     end
 
     local locked = now() < inputLockUntil
-    if view.mode == "question" then
+    if view.mode == "pair" then
+        if pair then handlePairInput(change) end
+    elseif view.mode == "question" then
         if change ~= 0 then setScroll(view.scroll + change * 0.7) end
         if not locked then handleQuestionInput() end
     elseif view.mode == "sessions" then
@@ -1143,6 +1317,11 @@ end
 
 local function footerText()
     if toast then return toast end
+    if view and view.mode == "pair" then
+        if pair and pair.sending then return L("Pareando...") end
+        return link and L("< > campo    A parear    B voltar") or L("< > campo      A parear")
+    end
+    if canRepair() then return fit(L("A parear") .. "   " .. ui(linkMessage), font, SCREEN_W - 2 * MARGIN) end
     if not linkOk then return ui(linkMessage or L("Conectando...")) end
     if loading then return L("Carregando...") end
     if not view then return L("B conversas") end
@@ -1173,14 +1352,56 @@ local function drawFooter()
     font:drawText(footerText(), MARGIN, y + 2)
 end
 
+local PAIR_ROWS = {
+    { label = "Endereço", from = 1, to = PAIR_OCTETS, width = 38, dot = true },
+    { label = "Porta", from = PAIR_PORT, to = PAIR_PORT, width = 56 },
+    { label = "Código", from = PAIR_PORT + 1, to = PAIR_FIELDS, width = 22 },
+}
+
+local function drawPair()
+    local y = BODY_TOP + 1
+    font:drawText(L("No computador, rode no Claude Code:"), MARGIN, y)
+    bold:drawText("/playdate-remote:ponte pair", MARGIN, y + LINE_H)
+    font:drawText(L("e copie aqui o que aparecer."), MARGIN, y + 2 * LINE_H)
+    y = y + 3 * LINE_H + 6
+    local boxH = LINE_H + 2
+    for _, row in ipairs(PAIR_ROWS) do
+        font:drawText(L(row.label), MARGIN, y + 2)
+        local x = 96
+        for i = row.from, row.to do
+            local text = tostring(math.floor(pair.fields[i]))
+            local selected = (i == pair.cursor) and not pair.sending
+            gfx.setColor(gfx.kColorBlack)
+            if selected then
+                gfx.fillRect(x, y, row.width, boxH)
+                gfx.setImageDrawMode(gfx.kDrawModeFillWhite)
+            else
+                gfx.drawRect(x, y, row.width, boxH)
+            end
+            bold:drawText(text, x + (row.width - bold:getTextWidth(text)) // 2, y + 2)
+            if selected then gfx.setImageDrawMode(gfx.kDrawModeCopy) end
+            x = x + row.width + (row.dot and 12 or 6)
+            if row.dot and i < row.to then bold:drawText(".", x - 9, y + 2) end
+        end
+        y = y + boxH + 5
+    end
+    font:drawText(L("Pela USB, isto se preenche sozinho."), MARGIN, y + 2)
+end
+
 local function drawBody()
     if not view then
-        local text = linkOk and L("Conectado. Aguardando o Claude...")
-            or string.format(L("Procurando a ponte em %s:%d"), CONFIG.host, math.floor(CONFIG.port))
+        local text = L("Conectado. Aguardando o Claude...")
+        if not linkOk then
+            text = link and string.format(L("Procurando a ponte em %s:%d"), link.host, link.port) or L("Conectando...")
+        end
         local lines = wrap(ui(text), font, BODY_W)
         for i, t in ipairs(lines) do
             font:drawText(t, MARGIN, BODY_TOP + 60 + (i - 1) * LINE_H)
         end
+        return
+    end
+    if view.mode == "pair" then
+        if pair then drawPair() end
         return
     end
 
@@ -1259,16 +1480,16 @@ end
 
 -- ------------------------------------------------------------ ciclo de vida
 
-local function saveSettings()
-    playdate.datastore.write(settings)
-end
-
 -- Volta à tela ao vivo e pede tudo de novo à ponte, já no formato (acentos, idioma) escolhido.
 local function reloadTexts()
     boot = ""
     lastPollAt = -100000
     sessionsLoaded = false
     dropVoice()
+    if screen == "pair" and pair then
+        showPair()
+        return
+    end
     screen = "live"
     if pending then showPending() else showLive() end
     dirty = true
@@ -1299,7 +1520,8 @@ local function buildMenu()
 end
 buildMenu()
 
-print("[claude-remote] iniciando; ponte em " .. CONFIG.host .. ":" .. math.floor(CONFIG.port))
+print("[claude-remote] iniciando; " .. (link and ("ponte em " .. link.host .. ":" .. link.port) or "sem pareamento"))
+if not link then openPair() end
 playdate.display.setRefreshRate(20)
 playdate.setAutoLockDisabled(settings.awake)
 
@@ -1311,6 +1533,23 @@ if net then
             dirty = true
         end
     end)
+end
+
+-- A ponte, com o aparelho ligado por USB, manda "pair <endereço> <porta> <código>" pela porta serial:
+-- o app preenche a tela de pareamento e confere o código com ela por Wi-Fi, como se tivesse sido digitado.
+function playdate.serialMessageReceived(text)
+    text = tostring(text):gsub("%s+$", "")
+    local host, port, code = text:match("^pair (%S+) (%d+) (%d%d%d%d%d%d)$")
+    local octets = host and parseHost(host)
+    port = tonumber(port)
+    if not octets or not port or port < 1 or port > 65535 then return end
+    if kb.isVisible() then kb.hide() end
+    dropVoice()
+    openPair()
+    for i = 1, PAIR_OCTETS do pair.fields[i] = octets[i] end
+    pair.fields[PAIR_PORT] = port
+    for i = 1, 6 do pair.fields[PAIR_PORT + i] = tonumber(code:sub(i, i)) end
+    submitPair()
 end
 
 function playdate.deviceDidUnlock()
