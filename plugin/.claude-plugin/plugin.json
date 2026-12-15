@@ -1,7 +1,7 @@
 {
   "name": "playdate-remote",
   "version": "0.1.0",
-  "description": "Acompanhe o Claude Code pelo Playdate: mensagens, permissões, perguntas, conversas antigas e respostas por voz, por Wi-Fi.",
+  "description": "Follow Claude Code from a Playdate: messages, permission requests, questions, past conversations and voice replies, over Wi-Fi.",
   "author": {
     "name": "Diefferson Santos"
   },

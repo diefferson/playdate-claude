@@ -1,15 +1,15 @@
 #!/bin/sh
-# Controla a ponte do Playdate.
-#   bridge.sh start    sobe a ponte em segundo plano, se ainda não estiver rodando
-#   bridge.sh auto     o mesmo, sem imprimir nada (é o que o plugin roda quando uma sessão começa)
-#   bridge.sh stop     encerra a ponte
-#   bridge.sh status   diz se a ponte está no ar e se o Playdate está conectado
-#   bridge.sh log      mostra o fim do registro da ponte
-# Para o plugin não subir a ponte sozinho, crie o arquivo "no-autostart" na pasta de dados.
+# Controls the Playdate bridge. Its messages are printed in Portuguese.
+#   bridge.sh start    starts the bridge in the background, if it is not running yet
+#   bridge.sh auto     the same, printing nothing (what the plugin runs when a session begins)
+#   bridge.sh stop     stops the bridge
+#   bridge.sh status   says whether the bridge is up and whether the Playdate is connected
+#   bridge.sh log      shows the end of the bridge's log
+# To stop the plugin from starting the bridge by itself, create a "no-autostart" file in the data folder.
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 DATA="${PLAYDATE_CLAUDE_HOME:-$HOME/.playdate-claude}"
 LOG="$DATA/bridge.log"
-# Porta: a que a ponte gravou ao subir; senão a do config.json; senão a padrão.
+# Port: the one the bridge wrote when it started; else the one in config.json; else the default.
 PORT=$(cat "$DATA/port" 2>/dev/null)
 case "$PORT" in '' | *[!0-9]*) PORT=$(sed -n 's/.*"port"[^0-9]*\([0-9][0-9]*\).*/\1/p' "$DATA/config.json" 2>/dev/null | head -1) ;; esac
 case "$PORT" in '' | *[!0-9]*) PORT=8765 ;; esac
@@ -33,11 +33,11 @@ start() {
         return 1
     fi
     if [ -f "$LOG" ] && [ "$(wc -c < "$LOG")" -gt 1000000 ]; then : > "$LOG"; fi
-    # Sessão própria (detached), para a ponte continuar depois que o hook e a sessão do Claude terminarem.
+    # Its own session (detached), so the bridge keeps running after the hook and the Claude session end.
     "$NODE" -e 'const { spawn } = require("child_process"); const out = require("fs").openSync(process.argv[2], "a"); spawn(process.execPath, [process.argv[1]], { detached: true, stdio: ["ignore", out, out] }).unref();' "$ROOT/bridge/server.mjs" "$LOG"
 }
 
-# Espera a ponte responder (até uns 3 segundos).
+# Waits for the bridge to answer (up to about 3 seconds).
 wait_up() {
     for _ in 1 2 3 4 5 6 7 8 9 10; do status_json >/dev/null && return 0; sleep 0.3; done
     return 1
@@ -45,7 +45,7 @@ wait_up() {
 
 case "${1:-start}" in
     auto)
-        # Espera a ponte subir para ela já receber a primeira mensagem da sessão.
+        # Waits for the bridge to come up so it already receives the session's first message.
         if [ ! -f "$DATA/no-autostart" ] && start; then wait_up; fi
         exit 0
         ;;

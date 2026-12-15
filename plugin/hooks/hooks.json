@@ -1,5 +1,5 @@
 {
-  "description": "Avisa a ponte do Playdate sobre mensagens, fim de turno e pedidos de permissão, e sobe a ponte quando uma sessão começa",
+  "description": "Tells the Playdate bridge about messages, the end of each turn and permission requests, and starts the bridge when a session begins",
   "hooks": {
     "SessionStart": [
       { "hooks": [ { "type": "command", "command": "sh \"${CLAUDE_PLUGIN_ROOT}/scripts/bridge.sh\" auto", "timeout": 10 } ] }

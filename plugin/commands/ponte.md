@@ -1,11 +1,11 @@
 ---
-description: Mostra o estado da ponte do Playdate; aceita "start", "stop" ou "log"
+description: Show the state of the Playdate bridge; accepts "start", "stop" or "log"
 argument-hint: "[start|stop|log]"
 allowed-tools: Bash(sh:*)
 ---
 
-Rode `sh "${CLAUDE_PLUGIN_ROOT}/scripts/bridge.sh" <ação>`, em que a ação é o argumento abaixo ou, sem argumento, `status`. Aceite só `status`, `start`, `stop` e `log`; para qualquer outro valor, diga quais são as ações aceitas e não rode nada.
+Run `sh "${CLAUDE_PLUGIN_ROOT}/scripts/bridge.sh" <action>`, where the action is the argument below or, with no argument, `status`. Accept only `status`, `start`, `stop` and `log`; for any other value, say which actions are accepted and run nothing.
 
-Argumento: $ARGUMENTS
+Argument: $ARGUMENTS
 
-Diga o resultado em uma ou duas frases. Se a ponte estiver fora do ar, diga que `start` a inicia. Não mostre o conteúdo de `config.json` nem o token.
+Report the result in one or two sentences, in the user's language (the script prints in Portuguese). If the bridge is down, say that `start` brings it up. Do not show the contents of `config.json` or the token.

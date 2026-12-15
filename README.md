@@ -1,26 +1,28 @@
-# Claude Remote para Playdate
+# Claude Remote for Playdate
 
-Acompanhe as mensagens do Claude Code, responda permissões e perguntas, e abra e continue conversas antigas pelo Playdate, por Wi-Fi. O app tem português e inglês.
+Follow Claude Code's messages, answer permission requests and questions, and open and continue past conversations from a Playdate, over Wi-Fi. The app is available in English and Portuguese.
 
-Projeto não oficial, sem vínculo com a Anthropic nem com a Panic. Testado só em macOS.
+Unofficial project, not affiliated with Anthropic or Panic. Tested on macOS only.
 
 ```
-Claude Code --plugin (hooks)--> ponte no computador <--Wi-Fi-- app no Playdate
+Claude Code --plugin (hooks)--> bridge on your computer <--Wi-Fi-- app on the Playdate
 ```
 
-- `plugin/`: o plugin do Claude Code. Traz os hooks (`hooks/hooks.json`), os scripts que sobem a ponte e repassam os avisos (`scripts/`) e a ponte (`bridge/`). Só precisa de Node 18+.
-  - `bridge/server.mjs`: a ponte. Recebe os hooks do Claude Code e atende o Playdate.
-  - `bridge/sessions.mjs`: lê as conversas salvas do Claude Code em `~/.claude/projects`.
-  - `bridge/voice.mjs`: recebe o áudio gravado no Playdate e transcreve com o whisper.cpp.
-  - `bridge/texts.mjs`: os textos que a ponte manda ao Playdate, em português e inglês.
-- `.claude-plugin/marketplace.json`: faz desta pasta um marketplace de plugins, para instalar a partir dela ou de um repositório no GitHub.
-- `playdate/Source/`: o app (Lua); `strings.lua` tem os textos em inglês.
-- `tools/simulador.mjs`: faz o papel do Playdate no terminal, para testar sem o aparelho.
-- `tools/install-hooks.mjs`: o caminho manual, sem plugin: liga e desliga os hooks direto no `settings.json` (`hooks.example.json` mostra o que ele grava).
+- `plugin/`: the Claude Code plugin. It carries the hooks (`hooks/hooks.json`), the scripts that start the bridge and forward events (`scripts/`), and the bridge itself (`bridge/`). It only needs Node 18+.
+  - `bridge/server.mjs`: the bridge. It receives Claude Code's hooks and serves the Playdate.
+  - `bridge/sessions.mjs`: reads Claude Code's saved conversations from `~/.claude/projects`.
+  - `bridge/voice.mjs`: receives the audio recorded on the Playdate and transcribes it with whisper.cpp.
+  - `bridge/texts.mjs`: the texts the bridge sends to the Playdate, in Portuguese and English.
+- `.claude-plugin/marketplace.json`: makes this folder a plugin marketplace, so the plugin can be installed from it or from a GitHub repository.
+- `playdate/Source/`: the app (Lua); `strings.lua` holds the English texts.
+- `tools/simulador.mjs`: plays the Playdate's part in a terminal, to test without the device.
+- `tools/install-hooks.mjs`: the manual route, without the plugin: turns the hooks on and off directly in `settings.json` (`hooks.example.json` shows what it writes).
 
-A ponte guarda o que é seu em `~/.playdate-claude`: `config.json` (porta e token), o modelo de voz em `models/` e o registro em `bridge.log`. Outra pasta: variável `PLAYDATE_CLAUDE_HOME`.
+The bridge keeps your data in `~/.playdate-claude`: `config.json` (port and token), the voice model in `models/`, and its log in `bridge.log`. To use another folder, set `PLAYDATE_CLAUDE_HOME`.
 
-## 1. Instalar o plugin
+The bridge's own log and command-line output, the `/playdate-remote:ponte` command name and the code comments are in Portuguese.
+
+## 1. Install the plugin
 
 ```bash
 claude plugin marketplace add diefferson/playdate-claude
@@ -30,101 +32,101 @@ claude plugin marketplace add diefferson/playdate-claude
 claude plugin install playdate-remote@playdate-claude
 ```
 
-Com uma cópia local do repositório, o primeiro comando recebe o caminho da pasta, que precisa começar com `./` (por exemplo `./playdate-claude`; só `.` é recusado). Vale para sessões abertas depois, no terminal e no aplicativo.
+With a local copy of the repository, give the first command the folder's path, which must start with `./` (for example `./playdate-claude`; a bare `.` is refused). The plugin applies to sessions opened afterwards, in the terminal and in the desktop app.
 
-O plugin faz duas coisas:
+The plugin does two things:
 
-- quando uma sessão começa, sobe a ponte em segundo plano se ela ainda não estiver rodando (ela continua depois que a sessão fecha);
-- repassa à ponte as suas mensagens, o fim de cada turno, os avisos e os pedidos de permissão. Com a ponte desligada isso falha em silêncio e o Claude segue normalmente.
+- when a session starts, it starts the bridge in the background if it is not already running (the bridge keeps running after the session closes);
+- it forwards your messages, the end of each turn, notifications and permission requests to the bridge. With the bridge off this fails silently and Claude carries on as usual.
 
-Dentro do Claude Code, `/playdate-remote:ponte` mostra o estado da ponte; com `start`, `stop` ou `log` ele a inicia, encerra ou mostra o registro. Fora dele, o mesmo com `sh plugin/scripts/bridge.sh status`. Para o plugin não subir a ponte sozinho, crie o arquivo `~/.playdate-claude/no-autostart`. Se o macOS perguntar se o Node pode receber conexões, permita.
+Inside Claude Code, `/playdate-remote:ponte` shows the bridge's state; with `start`, `stop` or `log` it starts it, stops it or shows its log. Outside Claude Code, `sh plugin/scripts/bridge.sh status` does the same. To stop the plugin from starting the bridge by itself, create the file `~/.playdate-claude/no-autostart`. If macOS asks whether Node may accept incoming connections, allow it.
 
-Se você já tinha ligado os hooks pelo caminho manual, desligue-os, senão cada aviso chega duas vezes:
+If you had already turned the hooks on by the manual route, turn them off, or every event arrives twice:
 
 ```bash
 node tools/install-hooks.mjs --remove
 ```
 
-Para testar o plugin numa sessão só, sem instalar: `claude --plugin-dir plugin`.
+To try the plugin in a single session without installing it: `claude --plugin-dir plugin`.
 
-## 2. Rodar a ponte à mão (opcional)
+## 2. Run the bridge by hand (optional)
 
 ```bash
 node plugin/bridge/server.mjs
 ```
 
-Serve para ver o registro ao vivo ou mudar opções: `--port 8765`, `--host <ip>` (se ela escolher a interface de rede errada), `--wait 300` (segundos que um pedido espera o Playdate), `--read-only` (o Playdate lê as conversas antigas mas não envia mensagens), `--sessions 40` (quantas conversas listar), `--claude <comando>` (o `claude` a usar para responder), `--data <pasta>` (outra pasta de dados). A porta também pode ser trocada em `config.json`.
+Useful to watch the log live or to change options: `--port 8765`, `--host <ip>` (if it picks the wrong network interface), `--wait 300` (seconds a request waits for the Playdate), `--read-only` (the Playdate reads past conversations but cannot send messages), `--sessions 40` (how many conversations to list), `--claude <command>` (which `claude` to use for replies), `--data <folder>` (another data folder). The port can also be changed in `config.json`.
 
-Sem plugin, os hooks podem ser ligados com `node tools/install-hooks.mjs`, que acrescenta ao seu `~/.claude/settings.json` os quatro hooks de `hooks.example.json`, sem mexer nos que já existem, e guarda uma cópia em `settings.json.antes-do-playdate`.
+Without the plugin, the hooks can be turned on with `node tools/install-hooks.mjs`, which adds the four hooks in `hooks.example.json` to your `~/.claude/settings.json`, leaves the existing ones alone, and keeps a copy in `settings.json.antes-do-playdate`.
 
-Os hooks são do tipo `command` e chamam a ponte com `curl`. Hooks do tipo `http` não servem aqui: com o sandbox do Claude Code ligado, eles passam pelo proxy do sandbox, que recusa `127.0.0.1` com erro 403.
+The hooks are `command` hooks that call the bridge with `curl`. `http` hooks do not work here: with Claude Code's sandbox on, they go through the sandbox proxy, which refuses `127.0.0.1` with a 403 error.
 
-## 3. Testar sem o Playdate
+## 3. Test without a Playdate
 
-Com a ponte rodando, em outro terminal:
+With the bridge running, in another terminal:
 
 ```bash
 node tools/simulador.mjs
 ```
 
-As mensagens do Claude aparecem ali, e pedidos de permissão podem ser respondidos com `a` ou `b`.
+Claude's messages show up there, and permission requests can be answered with `a` or `b`. The simulator's prompts are in Portuguese.
 
-## 4. Instalar no Playdate
+## 4. Install on the Playdate
 
-Com o [Playdate SDK](https://play.date/dev/) instalado, o aparelho ligado por USB e desbloqueado, e o Playdate Simulator fechado:
+With the [Playdate SDK](https://play.date/dev/) installed, the device connected over USB and unlocked, and the Playdate Simulator closed:
 
 ```bash
 ./build.sh && ./install-usb.sh
 ```
 
-O app é copiado para o aparelho e aberto. Na primeira vez, aceite no Playdate o pedido de acesso à rede.
+The app is copied to the device and opened. The first time, accept the network access request on the Playdate.
 
-Sem cabo: envie `build/ClaudeRemote.pdx.zip` em <https://play.date/account/sideload/> e baixe o app no aparelho (Configurações > Jogos).
+Without a cable: upload `build/ClaudeRemote.pdx.zip` at <https://play.date/account/sideload/> and download the app on the device (Settings > Games).
 
-O IP do computador e o token ficam gravados no app na compilação (`./build.sh` lê `~/.playdate-claude/config.json`): se o IP mudar, rode `./build.sh` e reinstale. Por isso o app ainda não pode ser distribuído pronto; falta um passo de pareamento que grave esses dados no aparelho.
+Your computer's IP address and the token are written into the app at build time (`./build.sh` reads `~/.playdate-claude/config.json`): if the IP changes, run `./build.sh` and reinstall. This is why the app cannot be distributed prebuilt yet; a pairing step that writes those values to the device is still missing.
 
-## Controles
+## Controls
 
-| Tela | Controles |
+| Screen | Controls |
 |---|---|
-| Mensagens ao vivo | Manivela ou cima/baixo rolam; esquerda/direita trocam de mensagem; A volta à última; B abre as conversas |
-| Conversas | Manivela ou cima/baixo escolhem; A abre; B volta |
-| Conversa aberta | Manivela ou cima/baixo rolam; esquerda/direita trocam de mensagem; A responde; B volta |
-| Responder | Cima/baixo escolhem uma resposta pronta, "Falar..." (voz) ou "Escrever..." (teclado do Playdate); A envia; B volta |
-| Falar | Gravando: A para e transcreve, B cancela. Conferindo o texto: A envia, B descarta |
-| Permissão | A permite, B nega |
-| Pergunta | Cima/baixo escolhem, A confirma (ou marca, em múltipla escolha), B deixa para responder no computador |
+| Live messages | Crank or up/down scroll; left/right switch messages; A jumps to the latest; B opens the conversations |
+| Conversations | Crank or up/down choose; A opens; B goes back |
+| Open conversation | Crank or up/down scroll; left/right switch messages; A replies; B goes back |
+| Reply | Up/down choose a quick reply, "Speak..." (voice) or "Type..." (the Playdate keyboard); A sends; B goes back |
+| Speak | While recording: A stops and transcribes, B cancels. While reviewing the text: A sends, B discards |
+| Permission | A allows, B denies |
+| Question | Up/down choose, A confirms (or toggles, in multiple choice), B leaves it to be answered on the computer |
 
-No menu do sistema: "sem acentos" (ligado por padrão, porque a fonte do sistema do Playdate não tem letras acentuadas), "tela ligada" (desliga o bloqueio automático; gasta mais bateria) e "idioma".
+In the system menu: "no accents" (on by default, because the Playdate's system font has no accented letters), "stay awake" (turns off auto-lock; uses more battery) and "language".
 
-## Idiomas
+## Languages
 
-O app tem inglês e português, trocados no item "idioma" do menu do sistema; a escolha fica gravada no aparelho. O Playdate só informa inglês ou japonês como idioma do sistema, então o app não tem como segui-lo: ele nasce em inglês, ou no idioma da chave `"lang"` (`"pt"` ou `"en"`) de `~/.playdate-claude/config.json`, gravada no app na compilação.
+The app has English and Portuguese, switched with the "language" item in the system menu; the choice is saved on the device. The Playdate only reports English or Japanese as its system language, so the app cannot follow it: it starts in English, or in the language set by the `"lang"` key (`"pt"` or `"en"`) of `~/.playdate-claude/config.json`, which is written into the app at build time.
 
-O idioma vale para as telas, os avisos da ponte, as respostas prontas e a transcrição da voz. O app informa o idioma em cada pedido, e a ponte responde nele; o registro da ponte no computador é sempre em português.
+The language applies to the screens, the bridge's messages, the quick replies and voice transcription. The app states its language in every request and the bridge answers in it; the bridge's log on the computer is always in Portuguese.
 
-Para acrescentar ou mudar textos: `playdate/Source/strings.lua` (app; a chave é o texto em português usado em `L("...")`) e `plugin/bridge/texts.mjs` (ponte). `lua test/app.test.lua` acusa texto do app sem tradução.
+To add or change texts: `playdate/Source/strings.lua` (app; the key is the Portuguese text used in `L("...")`) and `plugin/bridge/texts.mjs` (bridge). `lua test/app.test.lua` reports any app text without a translation.
 
-## Conversas antigas
+## Past conversations
 
-A ponte lista as 40 conversas mais recentes do Claude Code neste computador, de todos os projetos, e mostra só o que você e o Claude escreveram (sem chamadas de ferramenta). Na última mensagem, direita busca o que chegou depois.
+The bridge lists the 40 most recent Claude Code conversations on this computer, across all projects, and shows only what you and Claude wrote (no tool calls). On the last message, right fetches whatever arrived since.
 
-Responder roda `claude -p --resume <conversa> "<texto>"` na pasta da conversa, então:
+Replying runs `claude -p --resume <conversation> "<text>"` in the conversation's folder, so:
 
-- o `claude` da linha de comando precisa estar instalado e com login feito (`claude` e depois `/login`). Se falhar, o motivo aparece no Playdate como aviso;
-- a resposta do Claude chega na tela de mensagens ao vivo;
-- esse turno roda fora do aplicativo: uma conversa que estiver aberta no app do Claude não mostra a mensagem nova até ser reaberta, e é melhor não responder pelo Playdate a uma conversa em que o Claude esteja trabalhando naquele momento;
-- uma resposta por vez em cada conversa, com limite de 30 minutos.
+- the `claude` command-line tool must be installed and signed in (`claude`, then `/login`). If it fails, the reason shows up on the Playdate as a notice;
+- Claude's answer arrives on the live messages screen;
+- that turn runs outside the desktop app: a conversation that is open in the Claude app does not show the new message until it is reopened, and it is best not to reply from the Playdate to a conversation Claude is working in at that moment;
+- one reply at a time per conversation, with a 30-minute limit.
 
-As respostas prontas podem ser trocadas em `~/.playdate-claude/config.json`, na chave `"replies"` (lista de até 8 textos, usada nos dois idiomas).
+The quick replies can be changed in `~/.playdate-claude/config.json`, under the `"replies"` key (a list of up to 8 texts, used in both languages).
 
-## Responder por voz
+## Voice replies
 
-Em "Responder", escolha "Falar...": o Playdate grava pelo microfone (até 20 segundos), manda o áudio à ponte, e o texto transcrito volta para você conferir antes de enviar. Na primeira vez o Playdate pede acesso ao microfone. Fale perto do aparelho: a barra na tela mostra o volume, e uma gravação só com ruído de fundo volta como "Não ouvi nada".
+In "Reply", choose "Speak...": the Playdate records from its microphone (up to 20 seconds), sends the audio to the bridge, and the transcribed text comes back for you to check before sending. The first time, the Playdate asks for microphone access. Speak close to the device: the bar on screen shows the volume, and a recording with only background noise comes back as "I heard nothing".
 
-O Wi-Fi do Playdate envia cerca de 30 KB por segundo, então o app compacta o áudio antes (11 kHz, 8 bits em lei mu: 11 KB por segundo de fala) e manda tudo num pedido só. Medido no aparelho, depois de parar a gravação: 4 segundos de áudio levam uns 5 segundos até o texto aparecer; 12 segundos levam uns 10.
+The Playdate's Wi-Fi uploads about 30 KB per second, so the app compresses the audio first (11 kHz, 8-bit mu-law: 11 KB per second of speech) and sends it in a single request. Measured on the device, after the recording stops: 4 seconds of audio take about 5 seconds until the text appears; 12 seconds take about 10.
 
-A transcrição roda neste computador com o [whisper.cpp](https://github.com/ggml-org/whisper.cpp); o áudio não sai da sua rede. Para preparar:
+Transcription runs on your computer with [whisper.cpp](https://github.com/ggml-org/whisper.cpp); the audio does not leave your network. To set it up:
 
 ```bash
 brew install whisper-cpp
@@ -134,21 +136,21 @@ brew install whisper-cpp
 mkdir -p ~/.playdate-claude/models && curl -L -o ~/.playdate-claude/models/ggml-large-v3-turbo-q5_0.bin https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo-q5_0.bin
 ```
 
-Ao ligar, a ponte diz se a voz está ativa. Sem o whisper.cpp ou sem o modelo, "Falar..." não aparece no Playdate.
+When it starts, the bridge says whether voice is active. Without whisper.cpp or without the model, "Speak..." does not appear on the Playdate.
 
-Ajustes em `~/.playdate-claude/config.json`: `"voiceLang"` (por padrão a voz é transcrita no idioma do app; `"pt"` ou `"en"` fixa um, `"auto"` detecta), `"model"` (caminho de outro modelo, relativo à pasta de dados), `"whisper"` (outro executável) e `"voicePrompt"` (dica de vocabulário; a padrão, que existe nos dois idiomas, ensina termos como "commit" e "pull request"). Na linha de comando: `--whisper`, `--model`, `--lang`.
+Settings in `~/.playdate-claude/config.json`: `"voiceLang"` (by default voice is transcribed in the app's language; `"pt"` or `"en"` fixes one, `"auto"` detects it), `"model"` (path to another model, relative to the data folder), `"whisper"` (another executable) and `"voicePrompt"` (a vocabulary hint; the default one, which exists in both languages, teaches terms such as "commit" and "pull request"). On the command line: `--whisper`, `--model`, `--lang`.
 
-A primeira transcrição depois de ligar o computador demora mais (uns 8 segundos aqui); as seguintes levam cerca de 2 segundos. A ponte registra o volume de cada gravação (pico e média), o que ajuda a ajustar o limite de silêncio em `plugin/bridge/voice.mjs` (`SILENCE_RMS`).
+The first transcription after the computer starts takes longer (about 8 seconds on the machine it was measured on); later ones take about 2 seconds. The bridge logs the volume of each recording (peak and average), which helps tune the silence threshold in `plugin/bridge/voice.mjs` (`SILENCE_RMS`).
 
-## Segurança
+## Security
 
-Com as conversas antigas, quem tiver o token também lê o histórico das suas conversas e pode mandar instruções ao Claude nas pastas dos seus projetos. Para só leitura, ligue a ponte com `--read-only`.
+With past conversations enabled, anyone who has the token can also read your conversation history and send instructions to Claude in your project folders. For read-only access, start the bridge with `--read-only`.
 
-Quem tiver o token pode aprovar permissões do Claude. Ele trafega em HTTP sem criptografia na rede local, então use só em redes de confiança. O token também fica em `~/.playdate-claude/config.json`, legível por qualquer programa que rode na sua conta. Para trocá-lo, apague esse arquivo, reinicie a ponte e recompile o app.
+Anyone who has the token can approve Claude's permission requests. It travels over unencrypted HTTP on the local network, so use this only on networks you trust. The token is also stored in `~/.playdate-claude/config.json`, readable by any program running under your account. To change it, delete that file, restart the bridge and rebuild the app.
 
-A ponte iniciada pelo plugin escuta na rede local enquanto o computador estiver ligado, mesmo sem sessão do Claude aberta. Para encerrá-la: `sh plugin/scripts/bridge.sh stop`.
+The bridge started by the plugin listens on the local network for as long as the computer is on, even with no Claude session open. To stop it: `sh plugin/scripts/bridge.sh stop`.
 
-## Testes
+## Tests
 
 ```bash
 node test/bridge.test.mjs
@@ -158,14 +160,14 @@ node test/bridge.test.mjs
 lua test/app.test.lua
 ```
 
-O segundo roda a lógica do app contra uma imitação do SDK.
+The second one runs the app's logic against a stand-in for the SDK.
 
-Com o aparelho na USB, `test/device.py` captura a tela, simula botões e mostra o log do app:
+With the device on USB, `test/device.py` captures the screen, simulates buttons and shows the app's log:
 
 ```bash
-python3 test/device.py shot tela.png
+python3 test/device.py shot screen.png
 ```
 
-## Licença
+## License
 
 [MIT](LICENSE).
