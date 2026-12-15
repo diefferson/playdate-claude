@@ -84,17 +84,17 @@ Claude's messages show up there, and permission requests can be answered with `a
 
 ## 4. Install on the Playdate
 
-With the [Playdate SDK](https://play.date/dev/) installed, the device connected over USB and unlocked, and the Playdate Simulator closed:
+The built app is on the [releases page](https://github.com/diefferson/playdate-claude/releases/latest): upload `ClaudeRemote.pdx.zip` at <https://play.date/account/sideload/> and download the app on the device (Settings > Games).
+
+To build it yourself, with the [Playdate SDK](https://play.date/dev/) installed, the device connected over USB and unlocked, and the Playdate Simulator closed:
 
 ```bash
 ./build.sh && ./install-usb.sh
 ```
 
-The app is copied to the device and opened.
+The app is copied to the device and opened. Without a cable, sideload `build/ClaudeRemote.pdx.zip` the same way as the released one.
 
-Without a cable: upload `build/ClaudeRemote.pdx.zip` at <https://play.date/account/sideload/> and download the app on the device (Settings > Games).
-
-The app carries nothing from your computer, so the same build works for anyone: `build/ClaudeRemote.pdx.zip` can be shared as it is.
+The app carries nothing from your computer, so the same build works for anyone.
 
 ## 5. Pair the Playdate with your computer
 
