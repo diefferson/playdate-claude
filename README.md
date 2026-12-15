@@ -4,6 +4,17 @@ Follow Claude Code's messages, answer permission requests and questions, and ope
 
 Unofficial project, not affiliated with Anthropic or Panic. Tested on macOS only.
 
+<p align="center">
+  <img src="docs/screenshots/live.png" width="32%" alt="Claude's answer on the live messages screen">
+  <img src="docs/screenshots/permission.png" width="32%" alt="A permission request: A allows, B denies">
+  <img src="docs/screenshots/question.png" width="32%" alt="A question from Claude with its options">
+  <img src="docs/screenshots/conversations.png" width="32%" alt="The list of past conversations">
+  <img src="docs/screenshots/conversation.png" width="32%" alt="A past conversation, open">
+  <img src="docs/screenshots/reply.png" width="32%" alt="The reply menu with quick replies">
+</p>
+
+The screens are real captures from the device, showing sample conversations, placed on a drawing of the Playdate.
+
 ```
 Claude Code --plugin (hooks)--> bridge on your computer <--Wi-Fi-- app on the Playdate
 ```
@@ -166,6 +177,12 @@ With the device on USB, `test/device.py` captures the screen, simulates buttons 
 
 ```bash
 python3 test/device.py shot screen.png
+```
+
+`tools/mockup.py` places such a capture on a drawing of the Playdate, as in the images above (it needs `rsvg-convert`, from `brew install librsvg`):
+
+```bash
+python3 tools/mockup.py screen.png mockup.png
 ```
 
 ## License
