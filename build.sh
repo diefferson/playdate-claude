@@ -18,7 +18,11 @@ if [ -z "$PDC" ]; then
     exit 1
 fi
 
+# Versões antigas gravavam aqui o IP e o token deste computador; o compilador incluiria o arquivo no app.
+rm -f playdate/Source/config.lua
+
 mkdir -p build
+rm -rf build/ClaudeRemote.pdx
 "$PDC" playdate/Source build/ClaudeRemote.pdx
 (cd build && rm -f ClaudeRemote.pdx.zip && zip -qr ClaudeRemote.pdx.zip ClaudeRemote.pdx)
 
