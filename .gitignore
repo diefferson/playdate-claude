@@ -1,0 +1,7 @@
+# App compilado e capturas de tela: o app compilado leva o IP e o token do computador de quem compilou.
+build/
+# Gerado pelo build.sh com o IP e o token deste computador.
+playdate/Source/config.lua
+__pycache__/
+*.pyc
+.DS_Store

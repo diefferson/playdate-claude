@@ -1,0 +1,14 @@
+{
+  "name": "playdate-claude",
+  "owner": {
+    "name": "Diefferson Santos"
+  },
+  "description": "Controle remoto do Claude Code para o console Playdate",
+  "plugins": [
+    {
+      "name": "playdate-remote",
+      "source": "./plugin",
+      "description": "Liga o Claude Code ao app Claude Remote do Playdate: hooks e ponte local, iniciada sozinha."
+    }
+  ]
+}

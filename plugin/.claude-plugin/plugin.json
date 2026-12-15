@@ -1,0 +1,10 @@
+{
+  "name": "playdate-remote",
+  "version": "0.1.0",
+  "description": "Acompanhe o Claude Code pelo Playdate: mensagens, permissões, perguntas, conversas antigas e respostas por voz, por Wi-Fi.",
+  "author": {
+    "name": "Diefferson Santos"
+  },
+  "license": "MIT",
+  "repository": "https://github.com/diefferson/playdate-claude"
+}
